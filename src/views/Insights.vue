@@ -13,9 +13,9 @@ const list = computed(() => (active.value === '全部' ? articles : articles.fil
 <template>
   <div>
     <PageBanner
-      eyebrow="Insights" title="行业洞察"
-      desc="分享企业管理、财务管理、人工智能与数据应用方面的实用观点。"
-      :crumbs="[{ label: '行业洞察' }]"
+      eyebrow="Tax & Finance" title="财税管理咨询"
+      desc="聚焦财税管理、医疗行业、人工智能与数据应用方面的实用观点与专业洞察。"
+      :crumbs="[{ label: '财税管理咨询' }]"
     />
     <section class="section">
       <div class="container">

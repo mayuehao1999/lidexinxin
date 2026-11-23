@@ -25,7 +25,7 @@ watchEffect(() => {
     <PageBanner
       :eyebrow="art.category" :title="art.title"
       :desc="`${art.date} · 阅读约 ${art.read} 分钟`"
-      :crumbs="[{ label: '行业洞察', to: '/insights' }, { label: '文章详情' }]"
+      :crumbs="[{ label: '财税管理咨询', to: '/insights' }, { label: '文章详情' }]"
     />
 
     <section class="section">

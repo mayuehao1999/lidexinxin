@@ -37,7 +37,7 @@ import CtaBand from '../components/CtaBand.vue'
               <span>{{ s.title }}</span>
             </RouterLink>
           </div>
-          <div class="badge"><Icon name="pin" :size="14" /> 立足昆明 · 服务企业</div>
+          <div class="badge"><Icon name="pin" :size="14" /> 立足云南 · 服务企业</div>
         </div>
       </div>
     </section>
@@ -73,7 +73,7 @@ import CtaBand from '../components/CtaBand.vue'
             两者合在一起，是我们对自身的要求，也是对客户的承诺。
           </p>
           <p class="p">
-            {{ company.full }}立足昆明，业务涵盖企业管理咨询、财务咨询、税务咨询、资产评估咨询，
+            {{ company.full }}立足云南，业务涵盖企业管理咨询、财税管理咨询、税务咨询、资产评估咨询，
             并积极融合人工智能与大数据技术，为企业提供更高效、更透明的咨询服务。
           </p>
           <ul class="checks">
@@ -125,7 +125,7 @@ import CtaBand from '../components/CtaBand.vue'
     <!-- 洞察 -->
     <section class="section soft">
       <div class="container">
-        <SectionTitle eyebrow="Insights" title="行业洞察" desc="分享管理、财务、AI 与数据领域的实用观点。" />
+        <SectionTitle eyebrow="Tax & Finance" title="财税管理咨询" desc="聚焦财税管理、医疗行业、AI 与数据领域的专业洞察。" />
         <div class="grid grid-3">
           <div v-for="(a, i) in articles.slice(0, 3)" :key="a.id" v-reveal="i * 100">
             <InsightCard :a="a" />

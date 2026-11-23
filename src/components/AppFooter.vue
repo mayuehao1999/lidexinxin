@@ -8,7 +8,7 @@ const links = [
   { label: '首页', to: '/' },
   { label: '关于我们', to: '/about' },
   { label: '服务领域', to: '/services' },
-  { label: '行业洞察', to: '/insights' },
+  { label: '财税管理咨询', to: '/insights' },
   { label: '联系我们', to: '/contact' },
 ]
 </script>
@@ -18,7 +18,7 @@ const links = [
     <div class="container top">
       <div class="brand">
         <Logo />
-        <p>{{ company.full }}，立足昆明，为企业提供管理、财税与数字化方面的专业咨询服务。</p>
+        <p>{{ company.full }}，立足云南，为企业提供管理、财税与数字化方面的专业咨询服务。</p>
         <p class="slogan">{{ company.slogan }}</p>
       </div>
 
