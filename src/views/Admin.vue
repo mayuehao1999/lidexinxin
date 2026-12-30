@@ -72,10 +72,22 @@ const updateInquiry = (inq) =>
     `咨询记录 #${inq.id} 已更新`,
   )
 
-const deleteUser = (user) => {
-  if (!window.confirm(`确定删除用户 ${user.phone}？`)) return
-  act(() => api(`/admin/users/${user.id}`, { method: 'DELETE' }), `用户 ${user.phone} 已删除`)
+// 两步确认删除（不用原生 confirm 框）：第一次点击按钮变「确认删除？」，再点才删
+const confirmDelete = ref('')
+function twoStepDelete(key, fn) {
+  if (confirmDelete.value !== key) {
+    confirmDelete.value = key
+    setTimeout(() => { if (confirmDelete.value === key) confirmDelete.value = '' }, 4000)
+    return
+  }
+  confirmDelete.value = ''
+  fn()
 }
+
+const deleteUser = (user) =>
+  twoStepDelete(`user-${user.id}`, () =>
+    act(() => api(`/admin/users/${user.id}`, { method: 'DELETE' }), `用户 ${user.phone} 已删除`),
+  )
 
 const resetUserPassword = (user) => {
   const password = window.prompt(`为用户 ${user.phone} 设置新密码（至少 8 位）：`)
@@ -119,10 +131,10 @@ async function submitConsultant() {
   resetConsultantForm()
 }
 
-const deleteConsultant = (c) => {
-  if (!window.confirm(`确定删除咨询师 ${c.name}？`)) return
-  act(() => api(`/admin/consultants/${c.id}`, { method: 'DELETE' }), '咨询师已删除')
-}
+const deleteConsultant = (c) =>
+  twoStepDelete(`consultant-${c.id}`, () =>
+    act(() => api(`/admin/consultants/${c.id}`, { method: 'DELETE' }), '咨询师已删除'),
+  )
 
 const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
 </script>
@@ -197,7 +209,7 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
                     <td>{{ c.sort }}</td>
                     <td class="nowrap">
                       <button class="btn btn-line small" @click="editConsultant(c)">编辑</button>
-                      <button class="btn btn-line small danger" @click="deleteConsultant(c)">删除</button>
+                      <button class="btn btn-line small danger" @click="deleteConsultant(c)">{{ confirmDelete === `consultant-${c.id}` ? '确认删除？' : '删除' }}</button>
                     </td>
                   </tr>
                   <tr v-if="!consultants.length"><td colspan="8" class="muted">暂无咨询师</td></tr>
@@ -253,7 +265,7 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
                   <td class="nowrap">{{ fmtTime(u.last_login_at) || '-' }}</td>
                   <td class="nowrap">
                     <button class="btn btn-line small" @click="resetUserPassword(u)">重置密码</button>
-                    <button class="btn btn-line small danger" @click="deleteUser(u)">删除</button>
+                    <button class="btn btn-line small danger" @click="deleteUser(u)">{{ confirmDelete === `user-${u.id}` ? '确认删除？' : '删除' }}</button>
                   </td>
                 </tr>
                 <tr v-if="!users.length"><td colspan="8" class="muted">暂无用户</td></tr>
