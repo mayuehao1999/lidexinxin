@@ -3,7 +3,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { SITE_URL, getPrerenderRoutes, render, renderHeadTags } from '../dist-ssr/entry-server.js'
+import { SITE_URL, getNoindexRoutes, getPrerenderRoutes, render, renderHeadTags } from '../dist-ssr/entry-server.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dist = join(root, 'dist')
@@ -46,6 +46,15 @@ for (const route of routes) {
   console.log(`prerendered ${route.path} -> ${file.slice(root.length + 1)}`)
 }
 
+// noindex 页（/login、/admin）：预渲染成静态 HTML 以便直达，
+// 但不进 sitemap，head 里带 noindex。
+for (const path of getNoindexRoutes()) {
+  const { html, seo } = await render(path)
+  const file = join(dist, `${path.slice(1)}.html`)
+  await writeFile(file, buildPage(template, html, seo))
+  console.log(`prerendered ${path} (noindex) -> ${file.slice(root.length + 1)}`)
+}
+
 // 真 404 页：wrangler.toml 的 not_found_handling = "404-page" 会以 404 状态码返回它。
 {
   const { html, seo } = await render('/404')
@@ -68,6 +77,9 @@ await writeFile(join(dist, 'sitemap.xml'), sitemap)
 
 const robots = `User-agent: *
 Allow: /
+Disallow: /login
+Disallow: /admin
+Disallow: /api/
 
 Sitemap: ${SITE_URL}/sitemap.xml
 `
