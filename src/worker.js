@@ -1,7 +1,11 @@
 // Cloudflare Worker 入口：/api/* 走后端接口，其余请求交给静态资产（预渲染页面）。
 //
-// 旧版源码丢失，本文件按旧版 D1 表结构重做（表结构见仓库外盘点记录）：
-// admins / users / consultants / inquiries / images / captchas / login_fails / logs。
+// 旧版源码丢失，本文件按真实 D1 表结构重做（2026-12-30 PRAGMA table_info
+// 逐表核实全部列，含建表后追加列）：admins（含 salt）/ users（含
+// password_hash/salt/disabled/last_login_at）/ consultants / inquiries
+// （customer_name/content/need_type/company_size/contact_time/deal_price/
+// deal_cost/done_at/user_id 等 17 列）/ images / captchas /
+// login_fails（id/ip/kind/created_at 事件表）/ logs。
 // 旧 password_hash 算法未知，无法验证的账号登录时会收到明确提示，
 // 需管理员重置（用户）或凭 SETUP_KEY 重置（管理员），不假装兼容旧哈希。
 //
@@ -10,9 +14,9 @@
 
 const COOKIE_NAME = 'ldsx_token'
 const TOKEN_TTL_SECONDS = 7 * 24 * 60 * 60
-const CAPTCHA_TTL_MS = 5 * 60 * 1000
+const CAPTCHA_TTL_SECONDS = 5 * 60
 const LOGIN_MAX_FAILS = 5
-const LOGIN_LOCK_MS = 15 * 60 * 1000
+const LOGIN_FAIL_WINDOW_MINUTES = 15
 // Cloudflare Workers 的 WebCrypto PBKDF2 上限为 100000 次迭代。
 const PBKDF2_ITERATIONS = 100000
 const MAX_BODY_BYTES = 64 * 1024
@@ -49,10 +53,6 @@ class ApiError extends Error {
 const badRequest = (message) => new ApiError(400, 'BAD_REQUEST', message)
 const unauthorized = (message = '请先登录') => new ApiError(401, 'UNAUTHORIZED', message)
 const forbidden = (message = '无权访问') => new ApiError(403, 'FORBIDDEN', message)
-
-function nowIso() {
-  return new Date().toISOString()
-}
 
 function clientIp(request) {
   return (
@@ -139,22 +139,12 @@ function strField(body, name, { required = false, max = 200, label } = {}) {
 }
 
 const PHONE_RE = /^1[3-9]\d{9}$/
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-
 function checkPhone(phone) {
   if (!PHONE_RE.test(phone)) throw badRequest('请输入正确的 11 位手机号')
-}
-function checkEmail(email) {
-  if (email && !EMAIL_RE.test(email)) throw badRequest('邮箱格式不正确')
 }
 function checkPassword(password) {
   if (!password || password.length < 8) throw badRequest('密码至少 8 位')
   if (password.length > 128) throw badRequest('密码过长')
-}
-
-// status 语义旧版未记录：约定 1=正常、0=禁用，同时兼容文本值。
-function isActiveStatus(status) {
-  return status === 1 || status === '1' || status === 'active' || status === 'normal' || status === 'enabled'
 }
 
 // ---------- 密码哈希（PBKDF2，格式自带算法标记） ----------
@@ -287,12 +277,11 @@ async function currentAuth(request, env) {
     return { role: 'admin', id: admin.id, username: admin.username }
   }
   if (payload.role === 'user') {
-    const user = await env.DB.prepare(
-      'SELECT id, phone, name, company, position, email, status FROM users WHERE id = ?',
-    )
+    const user = await env.DB.prepare('SELECT id, phone, nickname, disabled FROM users WHERE id = ?')
       .bind(payload.sub)
       .first()
-    if (!user || !isActiveStatus(user.status)) return null
+    if (!user || user.disabled) return null
+    delete user.disabled
     return { role: 'user', ...user }
   }
   return null
@@ -312,12 +301,12 @@ async function requireAdmin(request, env) {
 
 // ---------- 日志（失败不阻断主流程） ----------
 
-async function writeLog(env, actor, action, detail, ip) {
+async function writeLog(env, role, actor, action, detail, ip) {
   try {
     await env.DB.prepare(
-      'INSERT INTO logs (actor, action, detail, ip, created_at) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO logs (role, actor, action, detail, ip) VALUES (?, ?, ?, ?, ?)',
     )
-      .bind(String(actor ?? ''), action, detail ? String(detail).slice(0, 500) : null, ip || null, nowIso())
+      .bind(role, actor == null ? null : String(actor), action, detail ? String(detail).slice(0, 500) : null, ip || null)
       .run()
   } catch {
     // 日志表异常不影响业务
@@ -349,17 +338,24 @@ function captchaSvg(code) {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">${inner}</svg>`
 }
 
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(text))
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
 async function createCaptcha(env) {
-  // 顺手清理过期验证码
-  await env.DB.prepare('DELETE FROM captchas WHERE expires_at < ?').bind(nowIso()).run()
+  const nowSeconds = Math.floor(Date.now() / 1000)
+  // 顺手清理过期验证码（expires_at 为整数秒时间戳）
+  await env.DB.prepare('DELETE FROM captchas WHERE expires_at < ?').bind(nowSeconds).run()
   let code = ''
   const buf = new Uint8Array(4)
   crypto.getRandomValues(buf)
   for (const b of buf) code += CAPTCHA_CHARS[b % CAPTCHA_CHARS.length]
   const id = randomHex(16)
-  const expiresAt = new Date(Date.now() + CAPTCHA_TTL_MS).toISOString()
-  await env.DB.prepare('INSERT INTO captchas (id, code, expires_at) VALUES (?, ?, ?)')
-    .bind(id, code, expiresAt)
+  const expiresAt = nowSeconds + CAPTCHA_TTL_SECONDS
+  // 只存答案的 SHA-256 哈希，不存明文
+  await env.DB.prepare('INSERT INTO captchas (id, answer_hash, expires_at) VALUES (?, ?, ?)')
+    .bind(id, await sha256Hex(code.toUpperCase()), expiresAt)
     .run()
   const svg = captchaSvg(code)
   return { id, image: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, expiresAt }
@@ -368,48 +364,44 @@ async function createCaptcha(env) {
 // 一次性校验：无论对错都删除该验证码，防止重放/爆破同一张图。
 async function verifyCaptcha(env, id, code) {
   if (!id || !code) throw badRequest('请填写图形验证码')
-  const row = await env.DB.prepare('SELECT id, code, expires_at FROM captchas WHERE id = ?')
+  const row = await env.DB.prepare('SELECT id, answer_hash, expires_at FROM captchas WHERE id = ?')
     .bind(String(id))
     .first()
   if (!row) throw badRequest('验证码已失效，请刷新后重试')
   await env.DB.prepare('DELETE FROM captchas WHERE id = ?').bind(String(id)).run()
-  if (Date.parse(row.expires_at) < Date.now()) throw badRequest('验证码已过期，请刷新后重试')
-  if (String(row.code).toUpperCase() !== String(code).trim().toUpperCase()) {
+  if (Number(row.expires_at) < Math.floor(Date.now() / 1000)) throw badRequest('验证码已过期，请刷新后重试')
+  const answerHash = await sha256Hex(String(code).trim().toUpperCase())
+  if (!(await timingSafeEqual(answerHash, row.answer_hash))) {
     throw badRequest('验证码不正确')
   }
 }
 
 // ---------- 登录失败锁定 ----------
 
-async function checkLoginLock(env, key) {
-  const row = await env.DB.prepare('SELECT count, locked_until FROM login_fails WHERE key = ?')
-    .bind(key)
+async function countRecentLoginFails(env, ip, kind) {
+  const row = await env.DB.prepare(
+    `SELECT COUNT(*) AS c FROM login_fails
+     WHERE ip = ? AND kind = ? AND created_at >= datetime('now', '-${LOGIN_FAIL_WINDOW_MINUTES} minutes')`,
+  )
+    .bind(ip, kind)
     .first()
-  if (row?.locked_until && Date.parse(row.locked_until) > Date.now()) {
-    const minutes = Math.ceil((Date.parse(row.locked_until) - Date.now()) / 60000)
-    throw new ApiError(429, 'LOCKED', `尝试次数过多，请 ${minutes} 分钟后再试`)
-  }
-  return row
+  return row?.c || 0
 }
 
-async function recordLoginFail(env, key) {
-  const row = await env.DB.prepare('SELECT count FROM login_fails WHERE key = ?').bind(key).first()
-  const count = (row?.count || 0) + 1
-  const lockedUntil = count >= LOGIN_MAX_FAILS ? new Date(Date.now() + LOGIN_LOCK_MS).toISOString() : null
-  if (row) {
-    await env.DB.prepare('UPDATE login_fails SET count = ?, locked_until = ?, updated_at = ? WHERE key = ?')
-      .bind(count, lockedUntil, nowIso(), key)
-      .run()
-  } else {
-    await env.DB.prepare('INSERT INTO login_fails (key, count, locked_until, updated_at) VALUES (?, ?, ?, ?)')
-      .bind(key, count, lockedUntil, nowIso())
-      .run()
+async function checkLoginLock(env, ip, kind) {
+  if ((await countRecentLoginFails(env, ip, kind)) >= LOGIN_MAX_FAILS) {
+    throw new ApiError(429, 'LOCKED', `尝试次数过多，请 ${LOGIN_FAIL_WINDOW_MINUTES} 分钟后再试`)
   }
-  return count
 }
 
-async function clearLoginFails(env, key) {
-  await env.DB.prepare('DELETE FROM login_fails WHERE key = ?').bind(key).run()
+// 事件式记录：每次失败插入一行，锁定看近 15 分钟同 ip+kind 的行数。
+async function recordLoginFail(env, ip, kind) {
+  await env.DB.prepare('INSERT INTO login_fails (ip, kind) VALUES (?, ?)').bind(ip, kind).run()
+  return countRecentLoginFails(env, ip, kind)
+}
+
+async function clearLoginFails(env, ip, kind) {
+  await env.DB.prepare('DELETE FROM login_fails WHERE ip = ? AND kind = ?').bind(ip, kind).run()
 }
 
 // ---------- 公开接口 ----------
@@ -417,26 +409,27 @@ async function clearLoginFails(env, key) {
 function publicConsultant(row) {
   let avatar = null
   const raw = row.avatar == null ? '' : String(row.avatar).trim()
-  if (/^\d+$/.test(raw)) avatar = `/api/images/${raw}`
-  else if (/^(https?:\/\/|\/|data:image\/)/.test(raw)) avatar = raw
-  // 公开接口不暴露 phone / email / wechat / qr_code
+  if (/^(https?:\/\/|\/|data:image\/)/.test(raw)) avatar = raw
+  else if (raw) avatar = `/api/images/${encodeURIComponent(raw)}`
+  // 公开接口不暴露 contact / cost_price
   return {
     id: row.id,
     name: row.name,
-    title: row.title,
-    specialties: row.specialties,
-    bio: row.bio,
     avatar,
-    sortOrder: row.sort_order,
+    title: row.title,
+    fields: row.fields,
+    intro: row.intro,
+    price: row.price,
+    sort: row.sort,
   }
 }
 
 async function listConsultants(env) {
   const { results } = await env.DB.prepare(
-    `SELECT id, name, title, specialties, bio, avatar, status, sort_order
+    `SELECT id, name, avatar, title, fields, intro, price, sort
      FROM consultants
-     WHERE status IN (1, '1', 'active', 'normal', 'enabled')
-     ORDER BY sort_order ASC, id ASC`,
+     WHERE published = 1
+     ORDER BY sort ASC, id ASC`,
   ).all()
   return ok({ consultants: results.map(publicConsultant) })
 }
@@ -479,30 +472,24 @@ async function register(request, env) {
   const body = await readJsonBody(request)
   const phone = strField(body, 'phone', { required: true, max: 20, label: '手机号' })
   const password = typeof body.password === 'string' ? body.password : ''
-  const name = strField(body, 'name', { max: 50, label: '姓名' })
-  const company = strField(body, 'company', { max: 100, label: '公司' })
-  const position = strField(body, 'position', { max: 50, label: '职务' })
-  const email = strField(body, 'email', { max: 100, label: '邮箱' })
+  const nickname = strField(body, 'nickname', { max: 50, label: '昵称' })
   checkPhone(phone)
   checkPassword(password)
-  checkEmail(email)
   await verifyCaptcha(env, body.captchaId, body.captchaCode)
 
   const existing = await env.DB.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first()
   if (existing) throw new ApiError(409, 'PHONE_EXISTS', '该手机号已注册，请直接登录')
 
-  const now = nowIso()
   const result = await env.DB.prepare(
-    `INSERT INTO users (phone, password_hash, name, company, position, email, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+    'INSERT INTO users (phone, nickname, password_hash, disabled) VALUES (?, ?, ?, 0)',
   )
-    .bind(phone, await hashPassword(password), name, company, position, email, now, now)
+    .bind(phone, nickname, await hashPassword(password))
     .run()
   const userId = result.meta?.last_row_id
-  await writeLog(env, `user:${phone}`, 'register', null, clientIp(request))
+  await writeLog(env, 'user', phone, 'register', null, clientIp(request))
   const token = await signToken(env, { sub: userId, role: 'user' })
   return ok(
-    { user: { id: userId, phone, name, company, position, email, role: 'user' } },
+    { user: { id: userId, phone, nickname, role: 'user' } },
     201,
     { 'Set-Cookie': cookieHeader(token, request) },
   )
@@ -515,14 +502,15 @@ async function login(request, env) {
   if (!password) throw badRequest('请填写密码')
   await verifyCaptcha(env, body.captchaId, body.captchaCode)
 
-  const lockKey = `login:${account}:${clientIp(request)}`
-  await checkLoginLock(env, lockKey)
+  const ip = clientIp(request)
+  const lockKind = `login:${account}`
+  await checkLoginLock(env, ip, lockKind)
 
   // 手机号走用户表；非手机号走管理员表；手机号未注册时再试管理员用户名。
   let principal = null
   if (PHONE_RE.test(account)) {
     const user = await env.DB.prepare(
-      'SELECT id, phone, password_hash, name, company, position, email, status FROM users WHERE phone = ?',
+      'SELECT id, phone, nickname, password_hash, disabled FROM users WHERE phone = ?',
     )
       .bind(account)
       .first()
@@ -535,9 +523,9 @@ async function login(request, env) {
     if (admin) principal = { role: 'admin', row: admin }
   }
   if (!principal) {
-    const count = await recordLoginFail(env, lockKey)
+    const count = await recordLoginFail(env, ip, lockKind)
     if (count >= LOGIN_MAX_FAILS) {
-      throw new ApiError(429, 'LOCKED', `尝试次数过多，账号已锁定 ${LOGIN_LOCK_MS / 60000} 分钟`)
+      throw new ApiError(429, 'LOCKED', `尝试次数过多，请 ${LOGIN_FAIL_WINDOW_MINUTES} 分钟后再试`)
     }
     throw new ApiError(401, 'INVALID_CREDENTIALS', '账号或密码不正确')
   }
@@ -551,24 +539,23 @@ async function login(request, env) {
     throw e
   }
   if (!passwordOk) {
-    const count = await recordLoginFail(env, lockKey)
+    const count = await recordLoginFail(env, ip, lockKind)
     if (count >= LOGIN_MAX_FAILS) {
-      throw new ApiError(429, 'LOCKED', `尝试次数过多，账号已锁定 ${LOGIN_LOCK_MS / 60000} 分钟`)
+      throw new ApiError(429, 'LOCKED', `尝试次数过多，请 ${LOGIN_FAIL_WINDOW_MINUTES} 分钟后再试`)
     }
     throw new ApiError(401, 'INVALID_CREDENTIALS', '账号或密码不正确')
   }
 
-  if (principal.role === 'user' && !isActiveStatus(principal.row.status)) {
-    throw forbidden('账号已被禁用，请联系管理员')
+  if (principal.role === 'user' && principal.row.disabled) {
+    throw new ApiError(403, 'USER_DISABLED', '账号已被禁用，请联系管理员')
   }
-
-  await clearLoginFails(env, lockKey)
+  await clearLoginFails(env, ip, lockKind)
   if (principal.role === 'user') {
-    await env.DB.prepare('UPDATE users SET last_login_at = ? WHERE id = ?')
-      .bind(nowIso(), principal.row.id)
+    await env.DB.prepare("UPDATE users SET last_login_at = datetime('now') WHERE id = ?")
+      .bind(principal.row.id)
       .run()
   }
-  await writeLog(env, `${principal.role}:${account}`, 'login', null, clientIp(request))
+  await writeLog(env, principal.role, account, 'login', null, ip)
   const token = await signToken(env, { sub: principal.row.id, role: principal.role })
   const user =
     principal.role === 'admin'
@@ -576,10 +563,7 @@ async function login(request, env) {
       : {
           id: principal.row.id,
           phone: principal.row.phone,
-          name: principal.row.name,
-          company: principal.row.company,
-          position: principal.row.position,
-          email: principal.row.email,
+          nickname: principal.row.nickname,
           role: 'user',
         }
   return ok({ user }, 200, { 'Set-Cookie': cookieHeader(token, request) })
@@ -600,17 +584,19 @@ function logout(request) {
 async function createInquiry(request, env) {
   const body = await readJsonBody(request)
   const auth = await currentAuth(request, env)
-  // 匿名提交必须过验证码；已登录用户免验证码
   if (!auth) await verifyCaptcha(env, body.captchaId, body.captchaCode)
 
-  const contactName = strField(body, 'contactName', { required: true, max: 50, label: '姓名' })
+  // 字段名与 inquiries 真实列对齐（customer_name 兼容旧前端的 name）
+  const customerName =
+    strField(body, 'customer_name', { max: 50, label: '姓名' }) ||
+    strField(body, 'name', { required: true, max: 50, label: '姓名' })
   const phone = strField(body, 'phone', { required: true, max: 20, label: '联系电话' })
-  const message = strField(body, 'message', { required: true, max: 2000, label: '需求描述' })
-  const company = strField(body, 'company', { max: 100, label: '公司' })
-  const email = strField(body, 'email', { max: 100, label: '邮箱' })
-  const serviceType = strField(body, 'serviceType', { max: 100, label: '咨询服务' })
+  const needType = strField(body, 'need_type', { max: 200, label: '需求类型' })
+  const companySize = strField(body, 'company_size', { max: 100, label: '公司规模' })
+  const contactTime = strField(body, 'contact_time', { max: 100, label: '方便联系时间' })
+  const content = strField(body, 'content', { max: 2000, label: '需求描述' })
+  const note = strField(body, 'note', { max: 2000, label: '备注' })
   checkPhone(phone)
-  checkEmail(email)
 
   let consultantId = null
   if (body.consultantId != null && body.consultantId !== '') {
@@ -622,43 +608,34 @@ async function createInquiry(request, env) {
     if (!consultant) throw badRequest('所选咨询师不存在')
   }
 
-  const now = nowIso()
+  const ip = clientIp(request)
   const result = await env.DB.prepare(
     `INSERT INTO inquiries
-       (user_id, consultant_id, service_type, company, contact_name, phone, email, message, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)`,
+       (consultant_id, customer_name, phone, content, status, note, ip, user_id,
+        need_type, company_size, contact_time)
+     VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
+      consultantId, customerName, phone, content, note, ip,
       auth?.role === 'user' ? auth.id : null,
-      consultantId,
-      serviceType,
-      company,
-      contactName,
-      phone,
-      email,
-      message,
-      now,
-      now,
+      needType, companySize, contactTime,
     )
     .run()
   const inquiryId = result.meta?.last_row_id
-  await writeLog(env, auth ? `${auth.role}:${auth.id}` : 'anonymous', 'inquiry.create', `#${inquiryId}`, clientIp(request))
+  await writeLog(env, auth?.role || 'anonymous', auth ? String(auth.id) : null, 'inquiry.create', `#${inquiryId}`, ip)
 
-  // 邮件通知尽力而为：未配置 NOTIFY_EMAIL 或发送失败都不阻断提交
   if (env.NOTIFY_EMAIL && env.SEND_EMAIL) {
     try {
       await env.SEND_EMAIL.send({
         to: env.NOTIFY_EMAIL,
         from: env.NOTIFY_FROM || 'noreply@ldsx.de5.net',
-        subject: `官网新咨询：${contactName}${serviceType ? `（${serviceType}）` : ''}`,
+        subject: `官网新咨询：${customerName}${needType ? `（${needType}）` : ''}`,
         text: [
-          `姓名：${contactName}`,
-          `电话：${phone}`,
-          company ? `公司：${company}` : null,
-          email ? `邮箱：${email}` : null,
-          serviceType ? `咨询服务：${serviceType}` : null,
-          '',
-          message,
+          `姓名：${customerName}`, `电话：${phone}`,
+          needType ? `需求类型：${needType}` : null,
+          companySize ? `公司规模：${companySize}` : null,
+          contactTime ? `方便联系时间：${contactTime}` : null,
+          '', content || '', note ? `备注：${note}` : null,
         ]
           .filter(Boolean)
           .join('\n'),
@@ -684,13 +661,13 @@ async function setupAdmin(request, env) {
   if (!env.SETUP_KEY) {
     throw new ApiError(500, 'SERVER_CONFIG', '服务器未配置 SETUP_KEY，请联系管理员')
   }
-  const lockKey = `setup:${clientIp(request)}`
-  await checkLoginLock(env, lockKey)
+  const ip = clientIp(request)
+  await checkLoginLock(env, ip, 'setup')
   if (!(await timingSafeEqual(setupKey, env.SETUP_KEY))) {
-    await recordLoginFail(env, lockKey)
+    await recordLoginFail(env, ip, 'setup')
     throw forbidden('SETUP_KEY 不正确')
   }
-  await clearLoginFails(env, lockKey)
+  await clearLoginFails(env, ip, 'setup')
 
   const existing = await env.DB.prepare('SELECT id FROM admins WHERE username = ?').bind(username).first()
   const passwordHash = await hashPassword(password)
@@ -698,17 +675,18 @@ async function setupAdmin(request, env) {
     await env.DB.prepare('UPDATE admins SET password_hash = ? WHERE id = ?')
       .bind(passwordHash, existing.id)
       .run()
-    await writeLog(env, 'setup', 'admin.reset_password', username, clientIp(request))
+    await writeLog(env, 'setup', username, 'admin.reset_password', null, ip)
     return ok({ action: 'reset', username })
   }
   const countRow = await env.DB.prepare('SELECT COUNT(*) AS c FROM admins').first()
   if (countRow.c > 0) {
     throw new ApiError(409, 'ADMIN_EXISTS', '管理员已存在，只能重置已有管理员的密码')
   }
-  await env.DB.prepare('INSERT INTO admins (username, password_hash, created_at) VALUES (?, ?, ?)')
-    .bind(username, passwordHash, nowIso())
+  // admins.salt 非空无默认，新建时必须填随机串（密码哈希自带 salt，此列仅为兼容旧结构）
+  await env.DB.prepare('INSERT INTO admins (username, password_hash, salt) VALUES (?, ?, ?)')
+    .bind(username, passwordHash, randomHex(16))
     .run()
-  await writeLog(env, 'setup', 'admin.create', username, clientIp(request))
+  await writeLog(env, 'setup', username, 'admin.create', null, ip)
   return ok({ action: 'created', username }, 201)
 }
 
@@ -724,12 +702,15 @@ async function adminListInquiries(request, env, url) {
   await requireAdmin(request, env)
   const { limit, offset } = pageParams(url)
   const status = url.searchParams.get('status')
-  const where = status ? 'WHERE status = ?' : ''
+  const where = status ? 'WHERE i.status = ?' : ''
   const binds = status ? [status, limit, offset] : [limit, offset]
   const { results } = await env.DB.prepare(
-    `SELECT id, user_id, consultant_id, service_type, company, contact_name, phone, email,
-            message, status, admin_note, created_at, updated_at
-     FROM inquiries ${where} ORDER BY id DESC LIMIT ? OFFSET ?`,
+    `SELECT i.id, i.consultant_id, c.name AS consultant_name, i.customer_name, i.phone,
+            i.content, i.status, i.deal_price, i.deal_cost, i.note, i.ip,
+            i.created_at, i.updated_at, i.user_id, i.done_at,
+            i.need_type, i.company_size, i.contact_time
+     FROM inquiries i LEFT JOIN consultants c ON c.id = i.consultant_id
+     ${where} ORDER BY i.id DESC LIMIT ? OFFSET ?`,
   )
     .bind(...binds)
     .all()
@@ -741,29 +722,54 @@ const INQUIRY_STATUSES = ['pending', 'contacted', 'done', 'closed']
 async function adminUpdateInquiry(request, env, id) {
   const auth = await requireAdmin(request, env)
   const body = await readJsonBody(request)
-  const status = strField(body, 'status', { max: 20, label: '状态' })
-  const adminNote = strField(body, 'adminNote', { max: 1000, label: '备注' })
-  if (status && !INQUIRY_STATUSES.includes(status)) throw badRequest('状态不正确')
-  if (!status && adminNote === null) throw badRequest('没有要更新的内容')
-  const row = await env.DB.prepare('SELECT id, status, admin_note FROM inquiries WHERE id = ?').bind(id).first()
+  const row = await env.DB.prepare('SELECT id, status FROM inquiries WHERE id = ?').bind(id).first()
   if (!row) return fail(404, 'NOT_FOUND', '咨询记录不存在')
-  await env.DB.prepare('UPDATE inquiries SET status = ?, admin_note = ?, updated_at = ? WHERE id = ?')
-    .bind(status ?? row.status, adminNote ?? row.admin_note, nowIso(), id)
+
+  const sets = []
+  const binds = []
+  let status = row.status
+  if ('status' in body) {
+    status = strField(body, 'status', { required: true, max: 20, label: '状态' })
+    if (!INQUIRY_STATUSES.includes(status)) throw badRequest('状态不正确')
+    sets.push('status = ?')
+    binds.push(status)
+    sets.push(status === 'done' ? "done_at = datetime('now')" : 'done_at = NULL')
+  }
+  if ('note' in body) {
+    sets.push('note = ?')
+    binds.push(strField(body, 'note', { max: 2000, label: '备注' }))
+  }
+  for (const [key, column, label] of [
+    ['deal_price', 'deal_price', '成交价'],
+    ['deal_cost', 'deal_cost', '成交成本'],
+  ]) {
+    if (!(key in body)) continue
+    if (body[key] == null || body[key] === '') {
+      sets.push(`${column} = NULL`)
+    } else {
+      const value = Number(body[key])
+      if (!Number.isInteger(value) || value < 0) throw badRequest(`${label}必须是非负整数`)
+      sets.push(`${column} = ?`)
+      binds.push(value)
+    }
+  }
+  if (!sets.length) throw badRequest('没有要更新的内容')
+  await env.DB.prepare(
+    `UPDATE inquiries SET ${sets.join(', ')}, updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(...binds, id)
     .run()
-  await writeLog(env, `admin:${auth.username}`, 'inquiry.update', `#${id} ${status ?? ''}`, clientIp(request))
-  return ok({ id, status: status ?? row.status })
+  await writeLog(env, 'admin', auth.username, 'inquiry.update', `#${id} ${status}`, clientIp(request))
+  return ok({ id, status })
 }
 
 const CONSULTANT_FIELDS = [
   ['name', 'name', 50, '姓名'],
-  ['title', 'title', 100, '头衔'],
-  ['specialties', 'specialties', 500, '擅长领域'],
-  ['bio', 'bio', 2000, '简介'],
   ['avatar', 'avatar', 500, '头像'],
-  ['phone', 'phone', 20, '电话'],
-  ['email', 'email', 100, '邮箱'],
-  ['wechat', 'wechat', 50, '微信'],
-  ['qrCode', 'qr_code', 500, '二维码'],
+  ['title', 'title', 100, '头衔'],
+  ['fields', 'fields', 500, '擅长领域'],
+  ['intro', 'intro', 2000, '简介'],
+  ['contact', 'contact', 200, '联系方式'],
 ]
 
 function consultantInput(body, { partial = false } = {}) {
@@ -772,24 +778,34 @@ function consultantInput(body, { partial = false } = {}) {
     if (partial && !(key in body)) continue
     values[column] = strField(body, key, { required: !partial && key === 'name', max, label })
   }
-  if (!partial || 'status' in body) {
-    const status = body.status == null ? 1 : Number(body.status)
-    if (![0, 1].includes(status)) throw badRequest('状态只能是 0 或 1')
-    values.status = status
+  for (const [key, column, label] of [['price', 'price', '价格'], ['costPrice', 'cost_price', '成本价']]) {
+    if (partial && !(key in body)) continue
+    if (body[key] == null || body[key] === '') values[column] = 0 // price/cost_price 非空默认 0
+    else {
+      const value = Number(body[key])
+      if (!Number.isInteger(value) || value < 0) throw badRequest(`${label}必须是非负整数`)
+      values[column] = value
+    }
   }
-  if (!partial || 'sortOrder' in body) {
-    const sortOrder = body.sortOrder == null ? 0 : Number(body.sortOrder)
-    if (!Number.isInteger(sortOrder)) throw badRequest('排序必须是整数')
-    values.sort_order = sortOrder
+  if (!partial || 'published' in body) {
+    const published = body.published == null ? 1 : Number(body.published)
+    if (![0, 1].includes(published)) throw badRequest('发布状态只能是 0 或 1')
+    values.published = published
   }
-  if (values.email) checkEmail(values.email)
+  if (!partial || 'sort' in body) {
+    const sort = body.sort == null ? 0 : Number(body.sort)
+    if (!Number.isInteger(sort)) throw badRequest('排序必须是整数')
+    values.sort = sort
+  }
   return values
 }
 
 async function adminListConsultants(request, env) {
   await requireAdmin(request, env)
   const { results } = await env.DB.prepare(
-    'SELECT * FROM consultants ORDER BY sort_order ASC, id ASC',
+    `SELECT id, name, avatar, title, fields, intro, price, cost_price, contact,
+            published, sort, created_at, updated_at
+     FROM consultants ORDER BY sort ASC, id ASC`,
   ).all()
   return ok({ consultants: results })
 }
@@ -798,15 +814,13 @@ async function adminCreateConsultant(request, env) {
   const auth = await requireAdmin(request, env)
   const body = await readJsonBody(request)
   const values = consultantInput(body)
-  const now = nowIso()
   const columns = Object.keys(values)
   const result = await env.DB.prepare(
-    `INSERT INTO consultants (${columns.join(', ')}, created_at, updated_at)
-     VALUES (${columns.map(() => '?').join(', ')}, ?, ?)`,
+    `INSERT INTO consultants (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
   )
-    .bind(...columns.map((c) => values[c]), now, now)
+    .bind(...columns.map((c) => values[c]))
     .run()
-  await writeLog(env, `admin:${auth.username}`, 'consultant.create', values.name, clientIp(request))
+  await writeLog(env, 'admin', auth.username, 'consultant.create', values.name, clientIp(request))
   return ok({ id: result.meta?.last_row_id }, 201)
 }
 
@@ -819,11 +833,11 @@ async function adminUpdateConsultant(request, env, id) {
   const row = await env.DB.prepare('SELECT id FROM consultants WHERE id = ?').bind(id).first()
   if (!row) return fail(404, 'NOT_FOUND', '咨询师不存在')
   await env.DB.prepare(
-    `UPDATE consultants SET ${columns.map((c) => `${c} = ?`).join(', ')}, updated_at = ? WHERE id = ?`,
+    `UPDATE consultants SET ${columns.map((c) => `${c} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`,
   )
-    .bind(...columns.map((c) => values[c]), nowIso(), id)
+    .bind(...columns.map((c) => values[c]), id)
     .run()
-  await writeLog(env, `admin:${auth.username}`, 'consultant.update', `#${id}`, clientIp(request))
+  await writeLog(env, 'admin', auth.username, 'consultant.update', `#${id}`, clientIp(request))
   return ok({ id })
 }
 
@@ -831,8 +845,10 @@ async function adminDeleteConsultant(request, env, id) {
   const auth = await requireAdmin(request, env)
   const row = await env.DB.prepare('SELECT id FROM consultants WHERE id = ?').bind(id).first()
   if (!row) return fail(404, 'NOT_FOUND', '咨询师不存在')
+  // inquiries.consultant_id 外键引用，先置空保留咨询记录
+  await env.DB.prepare('UPDATE inquiries SET consultant_id = NULL WHERE consultant_id = ?').bind(id).run()
   await env.DB.prepare('DELETE FROM consultants WHERE id = ?').bind(id).run()
-  await writeLog(env, `admin:${auth.username}`, 'consultant.delete', `#${id}`, clientIp(request))
+  await writeLog(env, 'admin', auth.username, 'consultant.delete', `#${id}`, clientIp(request))
   return ok({ id, deleted: true })
 }
 
@@ -840,7 +856,8 @@ async function adminListUsers(request, env, url) {
   await requireAdmin(request, env)
   const { limit, offset } = pageParams(url)
   const { results } = await env.DB.prepare(
-    `SELECT id, phone, name, company, position, email, status, created_at, updated_at, last_login_at
+    `SELECT id, phone, nickname, disabled, created_at, last_login_at,
+            CASE WHEN password_hash IS NULL THEN 0 ELSE 1 END AS has_password
      FROM users ORDER BY id DESC LIMIT ? OFFSET ?`,
   )
     .bind(limit, offset)
@@ -848,21 +865,17 @@ async function adminListUsers(request, env, url) {
   return ok({ users: results })
 }
 
-async function adminUpdateUser(request, env, id) {
+async function adminDeleteUser(request, env, id) {
   const auth = await requireAdmin(request, env)
-  const body = await readJsonBody(request)
-  const status = Number(body.status)
-  if (![0, 1].includes(status)) throw badRequest('状态只能是 0（禁用）或 1（正常）')
-  const row = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(id).first()
+  const row = await env.DB.prepare('SELECT id, phone FROM users WHERE id = ?').bind(id).first()
   if (!row) return fail(404, 'NOT_FOUND', '用户不存在')
-  await env.DB.prepare('UPDATE users SET status = ?, updated_at = ? WHERE id = ?')
-    .bind(status, nowIso(), id)
-    .run()
-  await writeLog(env, `admin:${auth.username}`, 'user.status', `#${id} -> ${status}`, clientIp(request))
-  return ok({ id, status })
+  // inquiries.user_id 外键引用，先置空保留咨询记录
+  await env.DB.prepare('UPDATE inquiries SET user_id = NULL WHERE user_id = ?').bind(id).run()
+  await env.DB.prepare('DELETE FROM users WHERE id = ?').bind(id).run()
+  await writeLog(env, 'admin', auth.username, 'user.delete', `#${id} ${row.phone}`, clientIp(request))
+  return ok({ id, deleted: true })
 }
 
-// 管理员为旧用户重置密码（旧哈希无法验证时的处理路径）
 async function adminResetUserPassword(request, env, id) {
   const auth = await requireAdmin(request, env)
   const body = await readJsonBody(request)
@@ -870,10 +883,10 @@ async function adminResetUserPassword(request, env, id) {
   checkPassword(password)
   const row = await env.DB.prepare('SELECT id, phone FROM users WHERE id = ?').bind(id).first()
   if (!row) return fail(404, 'NOT_FOUND', '用户不存在')
-  await env.DB.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?')
-    .bind(await hashPassword(password), nowIso(), id)
+  await env.DB.prepare('UPDATE users SET password_hash = ? WHERE id = ?')
+    .bind(await hashPassword(password), id)
     .run()
-  await writeLog(env, `admin:${auth.username}`, 'user.reset_password', `#${id}`, clientIp(request))
+  await writeLog(env, 'admin', auth.username, 'user.reset_password', `#${id}`, clientIp(request))
   return ok({ id })
 }
 
@@ -881,7 +894,7 @@ async function adminListLogs(request, env, url) {
   await requireAdmin(request, env)
   const { limit, offset } = pageParams(url)
   const { results } = await env.DB.prepare(
-    'SELECT id, actor, action, detail, ip, created_at FROM logs ORDER BY id DESC LIMIT ? OFFSET ?',
+    'SELECT id, role, actor, action, detail, ip, created_at FROM logs ORDER BY id DESC LIMIT ? OFFSET ?',
   )
     .bind(limit, offset)
     .all()
@@ -892,7 +905,7 @@ async function adminListLogs(request, env, url) {
 
 const routes = [
   ['GET', /^\/api\/consultants$/, (req, env) => listConsultants(env)],
-  ['GET', /^\/api\/images\/(\d+)$/, (req, env, url, m) => getImage(env, Number(m[1]))],
+  ['GET', /^\/api\/images\/([^/]+)$/, (req, env, url, m) => getImage(env, decodeURIComponent(m[1]))],
   ['GET', /^\/api\/captcha$/, async (req, env) => ok(await createCaptcha(env))],
   ['POST', /^\/api\/auth\/register$/, register],
   ['POST', /^\/api\/auth\/login$/, login],
@@ -907,7 +920,7 @@ const routes = [
   ['PATCH', /^\/api\/admin\/consultants\/(\d+)$/, (req, env, url, m) => adminUpdateConsultant(req, env, Number(m[1]))],
   ['DELETE', /^\/api\/admin\/consultants\/(\d+)$/, (req, env, url, m) => adminDeleteConsultant(req, env, Number(m[1]))],
   ['GET', /^\/api\/admin\/users$/, adminListUsers],
-  ['PATCH', /^\/api\/admin\/users\/(\d+)$/, (req, env, url, m) => adminUpdateUser(req, env, Number(m[1]))],
+  ['DELETE', /^\/api\/admin\/users\/(\d+)$/, (req, env, url, m) => adminDeleteUser(req, env, Number(m[1]))],
   ['POST', /^\/api\/admin\/users\/(\d+)\/reset-password$/, (req, env, url, m) => adminResetUserPassword(req, env, Number(m[1]))],
   ['GET', /^\/api\/admin\/logs$/, adminListLogs],
 ]
