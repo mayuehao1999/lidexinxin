@@ -62,20 +62,20 @@ const updateInquiry = (inq) =>
     () =>
       api(`/admin/inquiries/${inq.id}`, {
         method: 'PATCH',
-        body: { status: inq.status, adminNote: inq.admin_note || '' },
+        body: {
+          status: inq.status,
+          note: inq.note || '',
+          deal_price: inq.deal_price === '' ? null : inq.deal_price,
+          deal_cost: inq.deal_cost === '' ? null : inq.deal_cost,
+        },
       }),
     `咨询记录 #${inq.id} 已更新`,
   )
 
-const toggleUser = (user) =>
-  act(
-    () =>
-      api(`/admin/users/${user.id}`, {
-        method: 'PATCH',
-        body: { status: user.status === 1 || user.status === '1' ? 0 : 1 },
-      }),
-    `用户 ${user.phone} 状态已更新`,
-  )
+const deleteUser = (user) => {
+  if (!window.confirm(`确定删除用户 ${user.phone}？`)) return
+  act(() => api(`/admin/users/${user.id}`, { method: 'DELETE' }), `用户 ${user.phone} 已删除`)
+}
 
 const resetUserPassword = (user) => {
   const password = window.prompt(`为用户 ${user.phone} 设置新密码（至少 8 位）：`)
@@ -87,24 +87,23 @@ const resetUserPassword = (user) => {
 }
 
 const consultantForm = reactive({
-  id: null, name: '', title: '', specialties: '', bio: '', avatar: '',
-  phone: '', email: '', wechat: '', qrCode: '', status: 1, sortOrder: 0,
+  id: null, name: '', avatar: '', title: '', fields: '', intro: '',
+  price: null, costPrice: null, contact: '', published: 1, sort: 0,
 })
 
 function editConsultant(c) {
   Object.assign(consultantForm, {
-    id: c.id, name: c.name || '', title: c.title || '', specialties: c.specialties || '',
-    bio: c.bio || '', avatar: c.avatar || '', phone: c.phone || '', email: c.email || '',
-    wechat: c.wechat || '', qrCode: c.qr_code || '',
-    status: c.status === 1 || c.status === '1' ? 1 : 0, sortOrder: c.sort_order || 0,
+    id: c.id, name: c.name || '', avatar: c.avatar || '', title: c.title || '',
+    fields: c.fields || '', intro: c.intro || '', price: c.price, costPrice: c.cost_price,
+    contact: c.contact || '', published: c.published === 1 ? 1 : 0, sort: c.sort || 0,
   })
   window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' })
 }
 
 function resetConsultantForm() {
   Object.assign(consultantForm, {
-    id: null, name: '', title: '', specialties: '', bio: '', avatar: '',
-    phone: '', email: '', wechat: '', qrCode: '', status: 1, sortOrder: 0,
+    id: null, name: '', avatar: '', title: '', fields: '', intro: '',
+    price: null, costPrice: null, contact: '', published: 1, sort: 0,
   })
 }
 
@@ -153,24 +152,30 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
           <div v-if="tab === 'inquiries'" class="table-wrap">
             <table>
               <thead>
-                <tr><th>ID</th><th>时间</th><th>姓名/电话</th><th>服务</th><th>需求</th><th>状态</th><th>备注</th><th></th></tr>
+                <tr><th>ID</th><th>时间</th><th>姓名/电话</th><th>咨询师</th><th>需求类型</th><th>公司规模</th><th>联系时间</th><th>需求描述</th><th>成交价</th><th>成交成本</th><th>备注</th><th>状态</th><th>完成时间</th><th></th></tr>
               </thead>
               <tbody>
                 <tr v-for="inq in inquiries" :key="inq.id">
                   <td>{{ inq.id }}</td>
                   <td class="nowrap">{{ fmtTime(inq.created_at) }}</td>
-                  <td>{{ inq.contact_name }}<br />{{ inq.phone }}<br /><span class="muted">{{ inq.company || '' }} {{ inq.email || '' }}</span></td>
-                  <td>{{ inq.service_type || '-' }}</td>
-                  <td class="message">{{ inq.message }}</td>
+                  <td>{{ inq.customer_name || '-' }}<br />{{ inq.phone }}</td>
+                  <td>{{ inq.consultant_name || '-' }}</td>
+                  <td>{{ inq.need_type || '-' }}</td>
+                  <td>{{ inq.company_size || '-' }}</td>
+                  <td>{{ inq.contact_time || '-' }}</td>
+                  <td class="message">{{ inq.content || '-' }}</td>
+                  <td><input v-model.number="inq.deal_price" type="number" min="0" class="num" /></td>
+                  <td><input v-model.number="inq.deal_cost" type="number" min="0" class="num" /></td>
+                  <td><input v-model="inq.note" class="note" /></td>
                   <td>
                     <select v-model="inq.status">
                       <option v-for="(label, value) in INQUIRY_STATUS" :key="value" :value="value">{{ label }}</option>
                     </select>
                   </td>
-                  <td><input v-model="inq.admin_note" placeholder="备注" /></td>
+                  <td class="nowrap">{{ fmtTime(inq.done_at) || '-' }}</td>
                   <td><button class="btn btn-navy small" @click="updateInquiry(inq)">保存</button></td>
                 </tr>
-                <tr v-if="!inquiries.length"><td colspan="8" class="muted">暂无咨询记录</td></tr>
+                <tr v-if="!inquiries.length"><td colspan="14" class="muted">暂无咨询记录</td></tr>
               </tbody>
             </table>
           </div>
@@ -179,22 +184,23 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
             <div class="table-wrap">
               <table>
                 <thead>
-                  <tr><th>ID</th><th>姓名</th><th>头衔</th><th>擅长</th><th>状态</th><th>排序</th><th></th></tr>
+                  <tr><th>ID</th><th>姓名</th><th>头衔</th><th>领域</th><th>价格</th><th>发布</th><th>排序</th><th></th></tr>
                 </thead>
                 <tbody>
                   <tr v-for="c in consultants" :key="c.id">
                     <td>{{ c.id }}</td>
                     <td>{{ c.name }}</td>
                     <td>{{ c.title || '-' }}</td>
-                    <td>{{ c.specialties || '-' }}</td>
-                    <td>{{ c.status === 1 || c.status === '1' ? '展示' : '隐藏' }}</td>
-                    <td>{{ c.sort_order }}</td>
+                    <td>{{ c.fields || '-' }}</td>
+                    <td>{{ c.price == null ? '-' : `¥${Number(c.price).toLocaleString('zh-CN')}` }}</td>
+                    <td>{{ c.published === 1 ? '已发布' : '未发布' }}</td>
+                    <td>{{ c.sort }}</td>
                     <td class="nowrap">
                       <button class="btn btn-line small" @click="editConsultant(c)">编辑</button>
                       <button class="btn btn-line small danger" @click="deleteConsultant(c)">删除</button>
                     </td>
                   </tr>
-                  <tr v-if="!consultants.length"><td colspan="7" class="muted">暂无咨询师</td></tr>
+                  <tr v-if="!consultants.length"><td colspan="8" class="muted">暂无咨询师</td></tr>
                 </tbody>
               </table>
             </div>
@@ -205,22 +211,22 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
                 <label>姓名 *<input v-model="consultantForm.name" required /></label>
                 <label>头衔<input v-model="consultantForm.title" /></label>
               </div>
-              <label>擅长领域<input v-model="consultantForm.specialties" placeholder="如：财税管理、税务筹划" /></label>
-              <label>简介<textarea v-model="consultantForm.bio" rows="3"></textarea></label>
+              <label>擅长领域<input v-model="consultantForm.fields" placeholder="如：财税筹划" /></label>
+              <label>简介<textarea v-model="consultantForm.intro" rows="3"></textarea></label>
               <div class="row">
                 <label>头像（图片 ID 或 URL）<input v-model="consultantForm.avatar" /></label>
-                <label>排序<input v-model.number="consultantForm.sortOrder" type="number" /></label>
+                <label>排序<input v-model.number="consultantForm.sort" type="number" /></label>
               </div>
               <div class="row">
-                <label>电话（不公开）<input v-model="consultantForm.phone" /></label>
-                <label>邮箱（不公开）<input v-model="consultantForm.email" type="email" /></label>
+                <label>价格（元）<input v-model.number="consultantForm.price" type="number" min="0" /></label>
+                <label>成本价（元，不公开）<input v-model.number="consultantForm.costPrice" type="number" min="0" /></label>
               </div>
               <div class="row">
-                <label>微信（不公开）<input v-model="consultantForm.wechat" /></label>
-                <label>状态
-                  <select v-model.number="consultantForm.status">
-                    <option :value="1">展示</option>
-                    <option :value="0">隐藏</option>
+                <label>联系方式（不公开）<input v-model="consultantForm.contact" /></label>
+                <label>发布状态
+                  <select v-model.number="consultantForm.published">
+                    <option :value="1">已发布</option>
+                    <option :value="0">未发布</option>
                   </select>
                 </label>
               </div>
@@ -234,22 +240,20 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
           <div v-if="tab === 'users'" class="table-wrap">
             <table>
               <thead>
-                <tr><th>ID</th><th>手机号</th><th>姓名</th><th>公司/职务</th><th>状态</th><th>注册时间</th><th>最后登录</th><th></th></tr>
+                <tr><th>ID</th><th>手机号</th><th>昵称</th><th>密码</th><th>状态</th><th>注册时间</th><th>最后登录</th><th></th></tr>
               </thead>
               <tbody>
                 <tr v-for="u in users" :key="u.id">
                   <td>{{ u.id }}</td>
                   <td>{{ u.phone }}</td>
-                  <td>{{ u.name || '-' }}</td>
-                  <td>{{ u.company || '' }} {{ u.position || '' }}</td>
-                  <td>{{ u.status === 1 || u.status === '1' ? '正常' : '禁用' }}</td>
+                  <td>{{ u.nickname || '-' }}</td>
+                  <td>{{ u.has_password ? '已设置' : '未设置' }}</td>
+                  <td>{{ u.disabled ? '已禁用' : '正常' }}</td>
                   <td class="nowrap">{{ fmtTime(u.created_at) }}</td>
                   <td class="nowrap">{{ fmtTime(u.last_login_at) || '-' }}</td>
                   <td class="nowrap">
-                    <button class="btn btn-line small" @click="toggleUser(u)">
-                      {{ u.status === 1 || u.status === '1' ? '禁用' : '启用' }}
-                    </button>
                     <button class="btn btn-line small" @click="resetUserPassword(u)">重置密码</button>
+                    <button class="btn btn-line small danger" @click="deleteUser(u)">删除</button>
                   </td>
                 </tr>
                 <tr v-if="!users.length"><td colspan="8" class="muted">暂无用户</td></tr>
@@ -259,17 +263,18 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
 
           <div v-if="tab === 'logs'" class="table-wrap">
             <table>
-              <thead><tr><th>ID</th><th>时间</th><th>操作者</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
+              <thead><tr><th>ID</th><th>时间</th><th>角色</th><th>操作者</th><th>动作</th><th>详情</th><th>IP</th></tr></thead>
               <tbody>
                 <tr v-for="l in logs" :key="l.id">
                   <td>{{ l.id }}</td>
                   <td class="nowrap">{{ fmtTime(l.created_at) }}</td>
-                  <td>{{ l.actor }}</td>
+                  <td>{{ l.role }}</td>
+                  <td>{{ l.actor || '-' }}</td>
                   <td>{{ l.action }}</td>
                   <td>{{ l.detail || '-' }}</td>
                   <td>{{ l.ip || '-' }}</td>
                 </tr>
-                <tr v-if="!logs.length"><td colspan="6" class="muted">暂无日志</td></tr>
+                <tr v-if="!logs.length"><td colspan="7" class="muted">暂无日志</td></tr>
               </tbody>
             </table>
           </div>
@@ -297,6 +302,8 @@ th { background: var(--bg-soft); color: var(--navy-800); white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .muted { color: var(--muted); }
 .message { min-width: 220px; white-space: pre-wrap; }
+.num { width: 100px; }
+.note { width: 160px; }
 .btn.small { padding: 7px 16px; font-size: 13px; margin-right: 6px; }
 .btn.danger { color: #b91c1c; border-color: #fecaca; }
 select, input, textarea {

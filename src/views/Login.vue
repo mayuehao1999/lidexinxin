@@ -15,7 +15,7 @@ const captchaRef = ref(null)
 
 const loginForm = reactive({ account: '', password: '', captchaId: '', captchaCode: '' })
 const registerForm = reactive({
-  phone: '', password: '', name: '', company: '', position: '', email: '',
+  phone: '', password: '', nickname: '',
   captchaId: '', captchaCode: '',
 })
 
@@ -101,12 +101,7 @@ async function submitRegister() {
             <label>密码 *（至少 8 位）
               <input v-model="registerForm.password" required type="password" autocomplete="new-password" placeholder="请设置密码" />
             </label>
-            <div class="row">
-              <label>姓名<input v-model="registerForm.name" autocomplete="name" placeholder="您的称呼" /></label>
-              <label>职务<input v-model="registerForm.position" placeholder="如：财务经理" /></label>
-            </div>
-            <label>公司名称<input v-model="registerForm.company" autocomplete="organization" placeholder="所在公司" /></label>
-            <label>电子邮箱<input v-model="registerForm.email" type="email" autocomplete="email" placeholder="name@example.com" /></label>
+            <label>昵称<input v-model="registerForm.nickname" autocomplete="nickname" placeholder="您的称呼（选填）" /></label>
             <CaptchaField
               ref="captchaRef"
               v-model="registerForm.captchaCode"
@@ -119,7 +114,7 @@ async function submitRegister() {
 
           <p v-if="error" class="err">{{ error }}</p>
           <p class="tip">
-            系统升级前注册的账号，旧密码可能无法验证；如登录时提示需重置密码，
+            系统升级前留下的账号没有密码；如登录时提示需重置密码，
             请通过 <RouterLink to="/contact">联系我们</RouterLink> 与我们联系处理。
           </p>
         </div>

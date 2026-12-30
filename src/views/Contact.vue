@@ -9,10 +9,12 @@ import Icon from '../components/Icon.vue'
 import PageBanner from '../components/PageBanner.vue'
 
 const route = useRoute()
+// 字段名与 inquiries 真实列对齐
 const form = reactive({
-  name: '', company: '', phone: '', email: '',
-  service: typeof route.query.service === 'string' ? route.query.service : '',
-  message: '', captchaId: '', captchaCode: '',
+  customer_name: '', phone: '',
+  need_type: typeof route.query.service === 'string' ? route.query.service : '',
+  company_size: '', contact_time: '', content: '', note: '',
+  captchaId: '', captchaCode: '',
 })
 const consultantId = route.query.consultant ? Number(route.query.consultant) : null
 const status = ref('idle') // idle | sending | success | error
@@ -29,10 +31,8 @@ const cards = [
 onMounted(async () => {
   const user = await refreshAuth()
   if (user && user.role === 'user') {
-    form.name = form.name || user.name || ''
-    form.company = form.company || user.company || ''
+    form.customer_name = form.customer_name || user.nickname || ''
     form.phone = form.phone || user.phone || ''
-    form.email = form.email || user.email || ''
   }
 })
 
@@ -43,19 +43,20 @@ async function submit() {
     await api('/inquiries', {
       method: 'POST',
       body: {
-        contactName: form.name,
-        company: form.company,
+        customer_name: form.customer_name,
         phone: form.phone,
-        email: form.email,
-        serviceType: form.service,
-        message: form.message,
+        need_type: form.need_type,
+        company_size: form.company_size,
+        contact_time: form.contact_time,
+        content: form.content,
+        note: form.note,
         consultantId,
         captchaId: form.captchaId,
         captchaCode: form.captchaCode,
       },
     })
     status.value = 'success'
-    Object.assign(form, { message: '', captchaCode: '' })
+    Object.assign(form, { content: '', note: '', captchaCode: '' })
     captchaRef.value?.refresh()
   } catch (e) {
     status.value = 'error'
@@ -99,21 +100,30 @@ async function submit() {
 
           <form class="form" @submit.prevent="submit">
             <div class="row">
-              <label>姓名 *<input v-model="form.name" required placeholder="您的称呼" /></label>
-              <label>公司名称<input v-model="form.company" placeholder="所在公司" /></label>
-            </div>
-            <div class="row">
+              <label>姓名 *<input v-model="form.customer_name" required placeholder="您的称呼" /></label>
               <label>联系电话 *<input v-model="form.phone" required type="tel" placeholder="方便联系的手机号" /></label>
-              <label>电子邮箱<input v-model="form.email" type="email" placeholder="name@example.com" /></label>
             </div>
-            <label>感兴趣的服务
-              <select v-model="form.service">
+            <label>需求类型
+              <select v-model="form.need_type">
                 <option value="">请选择</option>
                 <option v-for="s in services" :key="s.id" :value="s.title">{{ s.title }}</option>
                 <option value="其他">其他</option>
               </select>
             </label>
-            <label>需求描述 *<textarea v-model="form.message" required rows="5" placeholder="请简要描述您的需求或遇到的问题"></textarea></label>
+            <div class="row">
+              <label>公司规模
+                <select v-model="form.company_size">
+                  <option value="">请选择</option>
+                  <option value="1-10人">1-10 人</option>
+                  <option value="11-50人">11-50 人</option>
+                  <option value="51-200人">51-200 人</option>
+                  <option value="200人以上">200 人以上</option>
+                </select>
+              </label>
+              <label>方便联系时间<input v-model="form.contact_time" placeholder="如：工作日下午" /></label>
+            </div>
+            <label>需求描述<textarea v-model="form.content" rows="5" placeholder="请简要描述您的需求或遇到的问题"></textarea></label>
+            <label>备注<input v-model="form.note" placeholder="其他想说明的（可选）" /></label>
             <CaptchaField
               v-if="!currentUser"
               ref="captchaRef"

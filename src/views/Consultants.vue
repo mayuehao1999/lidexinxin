@@ -53,8 +53,9 @@ onMounted(async () => {
             <div v-else class="avatar fallback">{{ c.name?.slice(0, 1) }}</div>
             <h3>{{ c.name }}</h3>
             <p v-if="c.title" class="title">{{ c.title }}</p>
-            <p v-if="c.specialties" class="specialties">{{ c.specialties }}</p>
-            <p v-if="c.bio" class="bio">{{ c.bio }}</p>
+            <p v-if="c.fields" class="fields">{{ c.fields }}</p>
+            <p v-if="c.intro" class="bio">{{ c.intro }}</p>
+            <p v-if="c.price != null" class="price">咨询价格：¥{{ Number(c.price).toLocaleString('zh-CN') }}</p>
             <RouterLink
               class="btn btn-line"
               :to="{ path: '/contact', query: { consultant: c.id } }"
@@ -88,7 +89,8 @@ onMounted(async () => {
 }
 .card h3 { color: var(--navy-800); font-size: 20px; }
 .title { color: var(--gold-dark); font-weight: 600; font-size: 14.5px; margin-top: 4px; }
-.specialties { color: var(--muted); font-size: 14.5px; margin-top: 10px; }
+.fields { color: var(--muted); font-size: 14.5px; margin-top: 10px; }
 .bio { color: #475569; font-size: 15px; margin-top: 12px; text-align: left; }
+.price { color: var(--gold-dark); font-weight: 700; font-size: 15px; margin-top: 14px; }
 .card .btn { margin-top: auto; padding-top: 10px; padding-bottom: 10px; margin-top: 22px; font-size: 14px; }
 </style>
