@@ -2,6 +2,7 @@
 import { ref, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { nav, services } from '../data/site'
+import { currentUser, logout, refreshAuth } from '../auth'
 import Logo from './Logo.vue'
 import Icon from './Icon.vue'
 
@@ -11,6 +12,7 @@ const open = ref(false)
 
 const onScroll = () => (scrolled.value = window.scrollY > 20)
 onMounted(() => {
+  refreshAuth()
   onScroll()
   window.addEventListener('scroll', onScroll, { passive: true })
 })
@@ -41,7 +43,17 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
         </template>
       </nav>
 
-      <RouterLink to="/contact" class="btn btn-gold cta">预约咨询</RouterLink>
+      <RouterLink v-if="!currentUser" to="/login" class="link login-link">登录</RouterLink>
+      <template v-else>
+        <RouterLink v-if="currentUser.role === 'admin'" to="/admin" class="link login-link">管理后台</RouterLink>
+        <button class="link login-link logout" @click="logout">
+          {{ currentUser.name || currentUser.username || currentUser.phone }} · 退出
+        </button>
+      </template>
+      <RouterLink
+        :to="{ path: '/contact', query: { service: '财税管理咨询' } }"
+        class="btn btn-gold cta"
+      >预约咨询</RouterLink>
       <button class="burger" aria-label="菜单" @click="open = !open">
         <Icon :name="open ? 'x' : 'menu'" :size="26" />
       </button>
@@ -52,7 +64,15 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
       <div class="d-sub">
         <RouterLink v-for="s in services" :key="s.id" :to="`/services/${s.id}`">{{ s.title }}</RouterLink>
       </div>
-      <RouterLink to="/contact" class="btn btn-gold">预约咨询</RouterLink>
+      <RouterLink v-if="!currentUser" to="/login" class="d-link">登录</RouterLink>
+      <template v-else>
+        <RouterLink v-if="currentUser.role === 'admin'" to="/admin" class="d-link">管理后台</RouterLink>
+        <button class="d-link logout" @click="logout">退出登录</button>
+      </template>
+      <RouterLink
+        :to="{ path: '/contact', query: { service: '财税管理咨询' } }"
+        class="btn btn-gold"
+      >预约咨询</RouterLink>
     </div>
   </header>
 </template>
@@ -95,12 +115,15 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
 .sub a:hover { background: var(--gold-soft); }
 
 .cta { padding: 10px 24px; font-size: 14px; }
+.login-link { height: var(--header-h); }
+button.link { background: none; border: none; cursor: pointer; font: inherit; color: inherit; }
+button.d-link { background: none; border: none; border-bottom: 1px solid var(--line); cursor: pointer; text-align: left; font: inherit; }
 .burger { display: none; background: none; border: none; color: inherit; cursor: pointer; margin-left: auto; }
 
 .drawer { display: none; }
 
 @media (max-width: 960px) {
-  .nav, .cta { display: none; }
+  .nav, .cta, .login-link { display: none; }
   .burger { display: block; }
   .drawer {
     display: flex; flex-direction: column; gap: 4px;

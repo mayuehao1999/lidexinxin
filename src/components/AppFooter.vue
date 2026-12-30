@@ -8,6 +8,7 @@ const links = [
   { label: '首页', to: '/' },
   { label: '关于我们', to: '/about' },
   { label: '服务领域', to: '/services' },
+  { label: '咨询师', to: '/consultants' },
   { label: '财税管理咨询', to: '/insights' },
   { label: '联系我们', to: '/contact' },
 ]
