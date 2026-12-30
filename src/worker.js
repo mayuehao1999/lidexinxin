@@ -480,10 +480,11 @@ async function register(request, env) {
   const existing = await env.DB.prepare('SELECT id FROM users WHERE phone = ?').bind(phone).first()
   if (existing) throw new ApiError(409, 'PHONE_EXISTS', '该手机号已注册，请直接登录')
 
+  // users.salt 非空无默认（生产表结构），必须填随机串；密码哈希自带 salt，此列仅为兼容旧结构
   const result = await env.DB.prepare(
-    'INSERT INTO users (phone, nickname, password_hash, disabled) VALUES (?, ?, ?, 0)',
+    'INSERT INTO users (phone, nickname, password_hash, salt, disabled) VALUES (?, ?, ?, ?, 0)',
   )
-    .bind(phone, nickname, await hashPassword(password))
+    .bind(phone, nickname, await hashPassword(password), randomHex(16))
     .run()
   const userId = result.meta?.last_row_id
   await writeLog(env, 'user', phone, 'register', null, clientIp(request))
