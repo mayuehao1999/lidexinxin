@@ -1,7 +1,7 @@
 <script setup>
-import { computed, watchEffect } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { articles, company } from '../data/site'
+import { articles } from '../data/site'
 import Icon from '../components/Icon.vue'
 import PageBanner from '../components/PageBanner.vue'
 import InsightCard from '../components/InsightCard.vue'
@@ -15,9 +15,7 @@ const prev = computed(() => articles[idx.value - 1])
 const next = computed(() => articles[idx.value + 1])
 const related = computed(() => articles.filter((a) => a.id !== route.params.id).slice(0, 2))
 
-watchEffect(() => {
-  if (art.value) document.title = `${art.value.title} | ${company.short}`
-})
+// title / meta 由 src/seo.js 统一处理（预渲染 + 路由切换）
 </script>
 
 <template>

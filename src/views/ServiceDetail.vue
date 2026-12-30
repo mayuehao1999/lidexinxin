@@ -1,5 +1,5 @@
 <script setup>
-import { computed, watchEffect } from 'vue'
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import { company, services } from '../data/site'
 import Icon from '../components/Icon.vue'
@@ -12,9 +12,7 @@ import NotFound from './NotFound.vue'
 const route = useRoute()
 const svc = computed(() => services.find((s) => s.id === route.params.id))
 
-watchEffect(() => {
-  if (svc.value) document.title = `${svc.value.title} | ${company.short}`
-})
+// title / meta 由 src/seo.js 统一处理（预渲染 + 路由切换）
 </script>
 
 <template>
