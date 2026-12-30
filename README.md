@@ -31,6 +31,7 @@ npm run preview  # 预览构建产物
 
 ## 部署
 
-Cloudflare：`npm run build` 后 `npx wrangler deploy`（自定义域名在
-Cloudflare 控制台绑定到 Worker）。部署后向 Google Search Console、
+Cloudflare：正式站已连接 Workers Builds 自动部署，推送到 main 分支后
+自动执行 `npm run build` 并部署（自定义域名在 Cloudflare 控制台绑定到
+Worker）。部署后向 Google Search Console、
 Bing Webmaster 重新提交 sitemap，并用 IndexNow 推送更新的 URL。
