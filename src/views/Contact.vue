@@ -1,14 +1,23 @@
 <script setup>
-import { reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
+import { useRoute } from 'vue-router'
 import { company, services } from '../data/site'
+import { api } from '../api'
+import { currentUser, refreshAuth } from '../auth'
+import CaptchaField from '../components/CaptchaField.vue'
 import Icon from '../components/Icon.vue'
 import PageBanner from '../components/PageBanner.vue'
 
-// 如需把表单发送到邮箱：到 https://web3forms.com 免费申请 Access Key 并填在这里
-const WEB3FORMS_KEY = ''
-
-const form = reactive({ name: '', company: '', phone: '', email: '', service: '', message: '', botcheck: '' })
+const route = useRoute()
+const form = reactive({
+  name: '', company: '', phone: '', email: '',
+  service: typeof route.query.service === 'string' ? route.query.service : '',
+  message: '', captchaId: '', captchaCode: '',
+})
+const consultantId = route.query.consultant ? Number(route.query.consultant) : null
 const status = ref('idle') // idle | sending | success | error
+const errorText = ref('')
+const captchaRef = ref(null)
 
 const cards = [
   { icon: 'pin', t: '公司地址', v: company.address },
@@ -17,29 +26,41 @@ const cards = [
   { icon: 'clock', t: '工作时间', v: company.hours },
 ]
 
-async function submit() {
-  if (form.botcheck) return
-  const content = `姓名：${form.name}\n公司：${form.company}\n电话：${form.phone}\n邮箱：${form.email}\n咨询服务：${form.service}\n\n需求描述：\n${form.message}`
-
-  if (!WEB3FORMS_KEY) {
-    // 未配置表单服务时，调起邮件客户端
-    window.location.href = `mailto:${company.email}?subject=${encodeURIComponent('官网咨询 - ' + form.name)}&body=${encodeURIComponent(content)}`
-    return
+onMounted(async () => {
+  const user = await refreshAuth()
+  if (user && user.role === 'user') {
+    form.name = form.name || user.name || ''
+    form.company = form.company || user.company || ''
+    form.phone = form.phone || user.phone || ''
+    form.email = form.email || user.email || ''
   }
+})
 
+async function submit() {
   status.value = 'sending'
+  errorText.value = ''
   try {
-    const res = await fetch('https://api.web3forms.com/submit', {
+    await api('/inquiries', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ access_key: WEB3FORMS_KEY, subject: `官网咨询 - ${form.name}`, from_name: '励德树信官网', message: content, ...form }),
+      body: {
+        contactName: form.name,
+        company: form.company,
+        phone: form.phone,
+        email: form.email,
+        serviceType: form.service,
+        message: form.message,
+        consultantId,
+        captchaId: form.captchaId,
+        captchaCode: form.captchaCode,
+      },
     })
-    const data = await res.json()
-    if (!data.success) throw new Error('fail')
     status.value = 'success'
-    Object.assign(form, { name: '', company: '', phone: '', email: '', service: '', message: '' })
-  } catch {
+    Object.assign(form, { message: '', captchaCode: '' })
+    captchaRef.value?.refresh()
+  } catch (e) {
     status.value = 'error'
+    errorText.value = e.message
+    captchaRef.value?.refresh()
   }
 }
 </script>
@@ -77,7 +98,6 @@ async function submit() {
           </div>
 
           <form class="form" @submit.prevent="submit">
-            <input v-model="form.botcheck" type="checkbox" class="hp" tabindex="-1" autocomplete="off" />
             <div class="row">
               <label>姓名 *<input v-model="form.name" required placeholder="您的称呼" /></label>
               <label>公司名称<input v-model="form.company" placeholder="所在公司" /></label>
@@ -94,11 +114,17 @@ async function submit() {
               </select>
             </label>
             <label>需求描述 *<textarea v-model="form.message" required rows="5" placeholder="请简要描述您的需求或遇到的问题"></textarea></label>
+            <CaptchaField
+              v-if="!currentUser"
+              ref="captchaRef"
+              v-model="form.captchaCode"
+              @update:captcha-id="form.captchaId = $event"
+            />
             <button class="btn btn-gold" type="submit" :disabled="status === 'sending'">
               {{ status === 'sending' ? '提交中…' : '提交咨询' }} <Icon name="send" :size="16" />
             </button>
             <p v-if="status === 'success'" class="ok">提交成功，我们会尽快与您联系。</p>
-            <p v-if="status === 'error'" class="err">提交失败，请稍后重试，或直接通过电话、邮箱联系我们。</p>
+            <p v-if="status === 'error'" class="err">提交失败：{{ errorText }}。也可以直接通过电话、邮箱联系我们。</p>
           </form>
         </div>
       </div>
