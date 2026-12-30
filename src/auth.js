@@ -24,6 +24,6 @@ export async function logout() {
     // 忽略，本地状态照样清掉
   }
   currentUser.value = null
-  // 在后台页退出时跳回首页，避免页面还停留在后台内容上
-  if (window.location.pathname.startsWith('/admin')) window.location.href = '/'
+  // 退出后整页刷新回首页，导航和页面状态全部重置
+  window.location.href = '/'
 }
