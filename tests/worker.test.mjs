@@ -9,8 +9,8 @@ const sqlite = new DatabaseSync(':memory:')
 sqlite.exec(`
 PRAGMA foreign_keys = ON;
 CREATE TABLE consultants ( id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, avatar TEXT, title TEXT, fields TEXT, intro TEXT, price INTEGER NOT NULL DEFAULT 0, cost_price INTEGER NOT NULL DEFAULT 0, contact TEXT, published INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')) );
-CREATE TABLE users ( id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT NOT NULL UNIQUE, nickname TEXT, password_hash TEXT, salt TEXT, disabled INTEGER DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_login_at TEXT );
-CREATE TABLE inquiries ( id INTEGER PRIMARY KEY AUTOINCREMENT, consultant_id INTEGER REFERENCES consultants(id), customer_name TEXT, phone TEXT NOT NULL, content TEXT, status TEXT NOT NULL DEFAULT 'pending', deal_price INTEGER, deal_cost INTEGER, note TEXT, ip TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT, user_id INTEGER REFERENCES users(id), done_at TEXT, need_type TEXT, company_size TEXT, contact_time TEXT );
+CREATE TABLE users ( id INTEGER PRIMARY KEY AUTOINCREMENT, phone TEXT NOT NULL UNIQUE, nickname TEXT, password_hash TEXT NOT NULL, salt TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), last_login_at TEXT );
+CREATE TABLE inquiries ( id INTEGER PRIMARY KEY AUTOINCREMENT, consultant_id INTEGER REFERENCES consultants(id), customer_name TEXT NOT NULL, phone TEXT NOT NULL, content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', deal_price INTEGER, deal_cost INTEGER, note TEXT, ip TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')), user_id INTEGER REFERENCES users(id), done_at TEXT, need_type TEXT, company_size TEXT, contact_time TEXT );
 CREATE TABLE admins ( id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')) );
 CREATE TABLE captchas ( id TEXT PRIMARY KEY, answer_hash TEXT NOT NULL, expires_at INTEGER NOT NULL );
 CREATE TABLE login_fails ( id INTEGER PRIMARY KEY AUTOINCREMENT, ip TEXT NOT NULL, kind TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')) );
@@ -21,8 +21,8 @@ CREATE TABLE images ( id TEXT PRIMARY KEY, mime TEXT NOT NULL, data TEXT NOT NUL
 // 种子数据：旧管理员（未知旧哈希）、无密码旧用户、现有咨询师马老师、隐藏咨询师、图片、已有咨询
 sqlite.prepare('INSERT INTO admins (username, password_hash, salt) VALUES (?, ?, ?)')
   .run('boss', 'legacy-hash-unknown-format', 'legacy-salt')
-sqlite.prepare('INSERT INTO users (phone, nickname) VALUES (?, ?)')
-  .run('13900000001', '旧用户')
+sqlite.prepare('INSERT INTO users (phone, nickname, password_hash, salt) VALUES (?, ?, ?, ?)')
+  .run('13900000001', '旧用户', 'legacy-hash-unknown-format', 'legacy-salt')
 const pngBase64 = Buffer.from([0x89, 0x50, 0x4e, 0x47]).toString('base64')
 sqlite.prepare('INSERT INTO images (id, mime, data) VALUES (?, ?, ?)')
   .run('img-ma', 'image/png', pngBase64)
