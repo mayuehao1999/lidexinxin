@@ -43,7 +43,7 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
         </template>
       </nav>
 
-      <RouterLink v-if="!currentUser" to="/login" class="link login-link">登录</RouterLink>
+      <template v-if="!currentUser"><RouterLink to="/login" class="link login-link">登录</RouterLink><RouterLink to="/login?tab=register" class="link login-link">注册</RouterLink></template>
       <template v-else>
         <RouterLink v-if="currentUser.role === 'admin'" to="/admin" class="link login-link">管理后台</RouterLink>
         <button class="link login-link logout" @click="logout">
@@ -64,7 +64,7 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
       <div class="d-sub">
         <RouterLink v-for="s in services" :key="s.id" :to="`/services/${s.id}`">{{ s.title }}</RouterLink>
       </div>
-      <RouterLink v-if="!currentUser" to="/login" class="d-link">登录</RouterLink>
+      <template v-if="!currentUser"><RouterLink to="/login" class="d-link">登录</RouterLink><RouterLink to="/login?tab=register" class="d-link">注册</RouterLink></template>
       <template v-else>
         <RouterLink v-if="currentUser.role === 'admin'" to="/admin" class="d-link">管理后台</RouterLink>
         <button class="d-link logout" @click="logout">退出登录</button>
