@@ -1,4 +1,5 @@
 name = "lidexinxin"
+main = "src/worker.js"
 compatibility_date = "2026-11-19"
 
 # 只通过自定义域名访问，关闭 workers.dev 生产地址与预览地址，
@@ -8,7 +9,32 @@ preview_urls = false
 
 [assets]
 directory = "./dist"
-# 页面已预渲染为静态 HTML；未知路径返回 dist/404.html 并带真 404 状态码，
-# 不再用 SPA 回退（那会让不存在的 URL 也返回 200，即软 404）。
+binding = "ASSETS"
+# /api/* 必须先走 Worker 后端；其余路径先匹配静态资产（预渲染页面），
+# 未匹配时才进 Worker，由 Worker 转交 ASSETS 返回 404 页。
+run_worker_first = ["/api/*"]
+# 页面已预渲染为静态 HTML（含 /consultants、/login、/admin 的对应 .html，
+# auto-trailing-slash 使 /login 等可直达）；未知路径返回 dist/404.html
+# 并带真 404 状态码，不再用 SPA 回退（软 404）。
 not_found_handling = "404-page"
 html_handling = "auto-trailing-slash"
+
+# 旧版绑定写回配置，部署时不会再被移除。
+[[d1_databases]]
+binding = "DB"
+database_name = "lidexinxin-db"
+database_id = "e7fbd4d5-8542-48fa-a15a-ffc63e1b270d"
+
+[[send_email]]
+name = "SEND_EMAIL"
+# 可选：限制只能发给指定收件人（需先在 Email Routing 验证该地址）
+# destination_address = "收件邮箱"
+
+# 密钥不在仓库里配置，部署前在 Cloudflare 控制台确认以下 Secret 仍存在：
+#   SETUP_KEY    管理员初始化/重置凭据
+#   TOKEN_SECRET 登录 token 签名密钥
+# 可选变量（控制台或在此 [vars] 设置）：
+#   NOTIFY_EMAIL 新咨询通知收件人，未配置则跳过邮件通知
+#   NOTIFY_FROM  通知发件人，默认 noreply@ldsx.de5.net（域名需已启用 Email Routing）
+# [vars]
+# NOTIFY_EMAIL = "收件邮箱"
