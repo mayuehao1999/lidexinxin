@@ -8,7 +8,10 @@ export const routes = [
   { path: '/services/:id', component: () => import('./views/ServiceDetail.vue') },
   { path: '/insights', component: () => import('./views/Insights.vue') },
   { path: '/insights/:id', component: () => import('./views/InsightDetail.vue') },
+  { path: '/consultants', component: () => import('./views/Consultants.vue') },
   { path: '/contact', component: () => import('./views/Contact.vue') },
+  { path: '/login', component: () => import('./views/Login.vue') },
+  { path: '/admin', component: () => import('./views/Admin.vue') },
   { path: '/:pathMatch(.*)*', component: () => import('./views/NotFound.vue') },
 ]
 

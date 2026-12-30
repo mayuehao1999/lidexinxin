@@ -70,6 +70,12 @@ const staticSeo = {
       '励德树信财税管理咨询文章：小微企业管理升级、创业公司财务管理、医院与民营医疗机构财税合规、AI 应用与数据驱动经营。',
     jsonLd: graph(),
   },
+  '/consultants': {
+    title: '咨询师 | 励德树信',
+    description:
+      '励德树信咨询师团队：覆盖企业管理咨询、财税管理咨询、税务咨询、资产评估咨询及人工智能与大数据应用，立足昆明一对一服务企业。',
+    jsonLd: graph(),
+  },
   '/contact': {
     title: '联系我们 | 励德树信',
     description: `联系励德树信（昆明）企业管理咨询有限公司：${company.address}，电话 ${company.phone}，邮箱 ${company.email}。`,
@@ -79,6 +85,18 @@ const staticSeo = {
 
 export function getSeo(path) {
   const cleanPath = path === '/' ? '/' : path.replace(/\/+$/, '')
+
+  if (cleanPath === '/login' || cleanPath === '/admin') {
+    return {
+      title: cleanPath === '/login' ? '登录 / 注册 | 励德树信' : '管理后台 | 励德树信',
+      description: '励德树信官网账号页面。',
+      path: cleanPath,
+      canonical: `${SITE_URL}${cleanPath}`,
+      type: 'website',
+      noindex: true,
+      jsonLd: null,
+    }
+  }
 
   if (staticSeo[cleanPath]) {
     return {
@@ -183,6 +201,7 @@ export function getPrerenderRoutes() {
       changefreq: 'monthly',
       priority: '0.6',
     })),
+    { path: '/consultants', changefreq: 'monthly', priority: '0.8' },
     { path: '/contact', changefreq: 'monthly', priority: '0.8' },
   ]
 }
@@ -258,4 +277,9 @@ export function updateDocumentHead(seo) {
   } else if (robots) {
     robots.remove()
   }
+}
+
+// 需要预渲染成静态 HTML 直达、但不进 sitemap 且 noindex 的页面。
+export function getNoindexRoutes() {
+  return ['/login', '/admin']
 }
