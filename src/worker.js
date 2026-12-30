@@ -617,7 +617,7 @@ async function createInquiry(request, env) {
      VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
-      consultantId, customerName, phone, content, note, ip,
+      consultantId, customerName, phone, content || '', note, ip,
       auth?.role === 'user' ? auth.id : null,
       needType, companySize, contactTime,
     )
