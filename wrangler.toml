@@ -1,6 +1,14 @@
 name = "lidexinxin"
 compatibility_date = "2026-11-19"
 
+# 只通过自定义域名访问，关闭 workers.dev 生产地址与预览地址，
+# 避免同一站点在两个域名下被搜索引擎重复收录、分散权重。
+workers_dev = false
+preview_urls = false
+
 [assets]
 directory = "./dist"
-not_found_handling = "single-page-application"
+# 页面已预渲染为静态 HTML；未知路径返回 dist/404.html 并带真 404 状态码，
+# 不再用 SPA 回退（那会让不存在的 URL 也返回 200，即软 404）。
+not_found_handling = "404-page"
+html_handling = "auto-trailing-slash"
