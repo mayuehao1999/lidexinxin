@@ -47,7 +47,7 @@ watch(open, (v) => (document.body.style.overflow = v ? 'hidden' : ''))
       <template v-else>
         <RouterLink v-if="currentUser.role === 'admin'" to="/admin" class="link login-link">管理后台</RouterLink>
         <button class="link login-link logout" @click="logout">
-          {{ currentUser.name || currentUser.username || currentUser.phone }} · 退出
+          {{ currentUser.nickname || currentUser.name || currentUser.username || currentUser.phone }} · 退出
         </button>
       </template>
       <RouterLink
