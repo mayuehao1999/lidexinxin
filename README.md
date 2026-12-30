@@ -111,3 +111,5 @@ npm test         # 后端 mock 测试（node:sqlite 模拟 D1，Node >= 22.5）
    `robots.txt` 有 Sitemap 行、`sitemap.xml` 18 条。
 5. **提交收录**：Google Search Console、Bing Webmaster 重新提交 sitemap，
    并用 IndexNow 推送更新的 URL。
+
+<!-- 部署触发：重做版合并上线 -->
