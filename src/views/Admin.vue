@@ -164,7 +164,7 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
           <div v-if="tab === 'inquiries'" class="table-wrap">
             <table>
               <thead>
-                <tr><th>ID</th><th>时间</th><th>姓名/电话</th><th>咨询师</th><th>需求类型</th><th>公司规模</th><th>联系时间</th><th>需求描述</th><th>咨询价</th><th>咨询成本</th><th>备注</th><th>状态</th><th>完成时间</th><th></th></tr>
+                <tr><th>ID</th><th>时间</th><th>姓名/电话</th><th>咨询师</th><th>需求类型</th><th>公司规模</th><th>联系时间</th><th>需求描述</th><th>咨询价</th><th>备注</th><th>状态</th><th>完成时间</th><th></th></tr>
               </thead>
               <tbody>
                 <tr v-for="inq in inquiries" :key="inq.id">
@@ -177,7 +177,6 @@ const fmtTime = (v) => (v ? String(v).replace('T', ' ').slice(0, 19) : '')
                   <td>{{ inq.contact_time || '-' }}</td>
                   <td class="message">{{ inq.content || '-' }}</td>
                   <td><input v-model.number="inq.deal_price" type="number" min="0" class="num" placeholder="咨询价" /></td>
-                  <td><input v-model.number="inq.deal_cost" type="number" min="0" class="num" placeholder="成本" /></td>
                   <td><input v-model="inq.note" class="note" /></td>
                   <td>
                     <select v-model="inq.status">
