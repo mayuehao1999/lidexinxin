@@ -32,6 +32,9 @@ jobs:
 
       - name: Build
         run: npm run build
+        env:
+          # GitHub Pages 是镜像站：资源走子路径，canonical 仍指向正式域名
+          VITE_BASE: /lidexinxin/
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
